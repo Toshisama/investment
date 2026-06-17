@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+
+# 运行时数据
+finance.db
+
+# AI 工具本地配置
+.claude/settings.local.json
+.cursor/
+.aider*
+.continue/
+.cody/
+
+# 密钥和凭证
+*.pem
+*.key
+credentials.json
+.npmrc
+.aws/
+.ssh/
