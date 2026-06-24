@@ -12,3 +12,9 @@ credentials.json
 .npmrc
 .aws/
 .ssh/
+
+# 数据库文件
+*.db
+
+# Python
+__pycache__/
