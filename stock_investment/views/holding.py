@@ -98,4 +98,5 @@ def render():
 
     if cancel_btn:
         del st.session_state["holding_code"]
+        st.session_state["pending_nav"] = True
         st.rerun()

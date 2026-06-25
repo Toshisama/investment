@@ -150,8 +150,10 @@ def render():
             with btn_col1:
                 if st.button("📈 走势图", key=f"chart_{item['code']}"):
                     st.session_state["detail_code"] = item["code"]
+                    st.session_state["pending_page"] = "走势详情"
                     st.rerun()
             with btn_col2:
                 if st.button("💰 持仓", key=f"hold_{item['code']}"):
                     st.session_state["holding_code"] = item["code"]
+                    st.session_state["pending_page"] = "持仓管理"
                     st.rerun()

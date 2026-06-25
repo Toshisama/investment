@@ -1,0 +1,20 @@
+# Test artifacts
+test_e2e.py
+test_quick.py
+test_screenshots/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Streamlit
+.streamlit/secrets.toml
+
+# IDEs
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

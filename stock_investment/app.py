@@ -22,32 +22,44 @@ def main():
     # 初始化数据库（仅首次运行）
     _init_db_cached()
 
+    # 初始化导航状态
+    if "current_page" not in st.session_state:
+        st.session_state["current_page"] = "自选看板"
+
+    # 处理来自其他页面的导航请求（必须在 radio widget 之前）
+    if st.session_state.get("pending_nav"):
+        st.session_state["pending_nav"] = False
+        st.session_state["current_page"] = "自选看板"
+    if st.session_state.get("pending_page"):
+        st.session_state["current_page"] = st.session_state.pop("pending_page")
+
+    # 确定可用页面
+    has_detail = "detail_code" in st.session_state
+    has_holding = "holding_code" in st.session_state
+
+    if has_detail or has_holding:
+        pages = ["自选看板", "搜索添加", "走势详情", "持仓管理"]
+        if has_detail:
+            default_page = "走势详情"
+        else:
+            default_page = "持仓管理"
+    else:
+        pages = ["自选看板", "搜索添加"]
+        default_page = "自选看板"
+
+    # 修正无效状态：当前页不在可用列表中时回退
+    if st.session_state["current_page"] not in pages:
+        st.session_state["current_page"] = default_page
+
     # 侧边栏导航
     with st.sidebar:
         st.subheader("导航")
-
-        # 如果正在查看详情或持仓，跳回对应页面
-        if "detail_code" in st.session_state:
-            page = st.radio(
-                "页面",
-                ["自选看板", "搜索添加", "走势详情", "持仓管理"],
-                index=2,
-                label_visibility="collapsed",
-            )
-        elif "holding_code" in st.session_state:
-            page = st.radio(
-                "页面",
-                ["自选看板", "搜索添加", "走势详情", "持仓管理"],
-                index=3,
-                label_visibility="collapsed",
-            )
-        else:
-            page = st.radio(
-                "页面",
-                ["自选看板", "搜索添加"],
-                index=0,
-                label_visibility="collapsed",
-            )
+        page = st.radio(
+            "页面",
+            pages,
+            key="current_page",
+            label_visibility="collapsed",
+        )
 
         st.divider()
         st.caption("数据来源：天天基金 / 东方财富")

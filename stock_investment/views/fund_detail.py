@@ -133,4 +133,5 @@ def render():
     # 返回
     if st.button("← 返回自选列表"):
         del st.session_state["detail_code"]
+        st.session_state["pending_nav"] = True
         st.rerun()
