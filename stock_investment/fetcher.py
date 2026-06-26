@@ -170,6 +170,156 @@ def fetch_fund_holdings(code: str) -> dict | None:
     return None
 
 
+def _is_ashare(stock_code: str) -> bool:
+    """判断是否为 A 股（6位纯数字）"""
+    return len(stock_code) == 6 and stock_code.isdigit()
+
+
+def _fetch_ashare_industry(stock_code: str) -> dict | None:
+    """
+    A 股通过 F10 公司概况 API 获取行业分类
+    返回: {stock_code, stock_name, industry, sector} 或 None
+    """
+    # 上海: SH + code, 深圳: SZ + code
+    prefix = "SH" if stock_code.startswith("6") else "SZ"
+    f10_code = f"{prefix}{stock_code}"
+
+    try:
+        resp = requests.get(
+            API["stock_f10"],
+            params={"code": f10_code},
+            headers=HEADERS,
+            timeout=8,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        jbzl = data.get("jbzl", {})
+        industry = jbzl.get("sshy", "") or ""
+        if industry:
+            return {
+                "stock_code": stock_code,
+                "stock_name": jbzl.get("gsmc", ""),
+                "industry": industry,
+                "sector": jbzl.get("zqlb", "") or "",
+            }
+    except Exception as e:
+        logger.warning("F10获取行业失败 code=%s: %s", stock_code, e)
+
+    return None
+
+
+def _search_stock_secid(stock_code: str) -> str | None:
+    """
+    通过东方财富搜索 API 获取非 A 股的正确 market code
+    返回 secid 格式 "105.NVDA" 或 None
+    """
+    url = API["stock_search"]
+    params = {
+        "input": stock_code,
+        "type": "14",
+        "token": "D43BF722C8E33BDC906FB84D85E326E8",
+        "count": "3",
+    }
+    try:
+        resp = requests.get(url, params=params, headers=HEADERS, timeout=8)
+        resp.raise_for_status()
+        data = resp.json()
+        items = (data.get("QuotationCodeTable", {}).get("Data") or [])
+        for item in items:
+            if item.get("Code", "").upper() == stock_code.upper():
+                quote_id = item.get("QuoteID", "")
+                if quote_id:
+                    return quote_id
+    except Exception as e:
+        logger.warning("搜索股票失败 code=%s: %s", stock_code, e)
+
+    return None
+
+
+def _fetch_non_ashare_industry(stock_code: str) -> dict | None:
+    """
+    非 A 股通过搜索 API 定位 market code + push2 API 获取行业
+    返回: {stock_code, stock_name, industry, sector} 或 None
+    """
+    # 先用搜索 API 获取精确 market code
+    secid = _search_stock_secid(stock_code)
+    if secid:
+        markets = [secid.split(".")[0]]
+    else:
+        # 搜索失败降级
+        if len(stock_code) == 5 and stock_code.isdigit():
+            markets = ["116"]  # 港股
+        else:
+            markets = ["105", "106", "107"]  # 美股
+
+    url = API["stock_industry"]
+    for market in markets:
+        s = f"{market}.{stock_code}"
+        try:
+            resp = requests.get(
+                url,
+                params={"secid": s, "fields": "f57,f58,f127,f128"},
+                headers=HEADERS,
+                timeout=6,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("rc") == 0 and data.get("data"):
+                d = data["data"]
+                return {
+                    "stock_code": d.get("f57", stock_code),
+                    "stock_name": d.get("f58", ""),
+                    "industry": d.get("f127", "") or "",
+                    "sector": d.get("f128", "") or "",
+                }
+        except Exception as e:
+            logger.warning("获取行业分类失败 secid=%s: %s", s, e)
+            continue
+
+    return None
+
+
+def fetch_stock_industry(stock_code: str) -> dict | None:
+    """
+    获取个股行业分类
+    - A 股：优先 F10 API（sshy 字段），失败降级 push2
+    - 非 A 股：搜索 API 定位 + push2 API
+    返回: {stock_code, stock_name, industry, sector}，全部失败返回 None
+    """
+    if _is_ashare(stock_code):
+        # A 股：F10 优先
+        result = _fetch_ashare_industry(stock_code)
+        if result:
+            return result
+        # F10 失败，降级到 push2
+        logger.info("F10失败，降级push2 code=%s", stock_code)
+        market = "1" if stock_code.startswith("6") else "0"
+        s = f"{market}.{stock_code}"
+        try:
+            resp = requests.get(
+                API["stock_industry"],
+                params={"secid": s, "fields": "f57,f58,f127,f128"},
+                headers=HEADERS,
+                timeout=6,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("rc") == 0 and data.get("data"):
+                d = data["data"]
+                return {
+                    "stock_code": d.get("f57", stock_code),
+                    "stock_name": d.get("f58", ""),
+                    "industry": d.get("f127", "") or "",
+                    "sector": d.get("f128", "") or "",
+                }
+        except Exception as e:
+            logger.warning("push2降级也失败 code=%s: %s", stock_code, e)
+        return None
+
+    # 非 A 股：搜索 + push2
+    return _fetch_non_ashare_industry(stock_code)
+
+
 def fetch_fund_info(code: str) -> dict | None:
     """
     获取基金基本信息：先尝试实时接口，失败则从历史净值接口推断

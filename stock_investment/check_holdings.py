@@ -24,6 +24,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
+    encoding="utf-8",
 )
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,80 @@ def build_email_body(fund_name: str, fund_code: str, report_date: str,
     return "\n".join(rows)
 
 
+def refresh_all_nav() -> list[dict]:
+    """刷新所有自选基金的净值数据
+
+    返回: 刷新结果列表 [{code, name, records, date_range}]
+    """
+    db.init_db()
+    watchlist = db.get_watchlist()
+    logger.info("开始刷新 %d 只基金净值", len(watchlist))
+
+    results = []
+    for item in watchlist:
+        code = item["code"]
+        name = item["name"]
+        try:
+            nav_list = fetcher.fetch_fund_nav_history(code)
+        except Exception as e:
+            logger.warning("刷新净值失败 %s %s: %s", code, name, e)
+            continue
+
+        if nav_list:
+            db.save_nav_batch(code, nav_list)
+            dates = [r["date"] for r in nav_list]
+            results.append({
+                "code": code,
+                "name": name,
+                "records": len(nav_list),
+                "date_range": f"{min(dates)} ~ {max(dates)}",
+            })
+            logger.info("%s %s: 刷新 %d 条净值 %s", code, name, len(nav_list), results[-1]["date_range"])
+        else:
+            logger.warning("%s %s: 未获取到净值数据", code, name)
+
+    logger.info("净值刷新完成：%d/%d 只成功", len(results), len(watchlist))
+    return results
+
+
+def build_daily_brief(nav_results: list[dict], holdings_changes: dict) -> str:
+    """组装每日收盘简报 HTML 邮件"""
+    from datetime import datetime
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    parts = []
+
+    # 标题
+    parts.append(f"<h2>📊 基金收盘简报</h2>")
+    parts.append(f"<p>{now_str} | 共 {len(nav_results)} 只自选基金</p>")
+
+    # 净值刷新摘要
+    if nav_results:
+        parts.append("<h3>📈 净值刷新</h3>")
+        parts.append("<table border='1' cellpadding='4' cellspacing='0' "
+                     "style='border-collapse:collapse'>")
+        parts.append("<tr style='background:#f0f0f0'><th>基金</th><th>代码</th>"
+                     "<th>新增记录</th><th>日期范围</th></tr>")
+        for r in nav_results:
+            parts.append(
+                f"<tr><td>{r['name']}</td><td>{r['code']}</td>"
+                f"<td>{r['records']} 条</td><td>{r['date_range']}</td></tr>"
+            )
+        parts.append("</table>")
+
+    # 持仓变动（如有）
+    if holdings_changes:
+        parts.append("<h3>⚠️ 持仓变动</h3>")
+        for code, info in holdings_changes.items():
+            parts.append(build_email_body(info["fund_name"], code,
+                                           info["report_date"], info["changes"]))
+
+    if not holdings_changes:
+        parts.append("<p>持仓无变动 ✅</p>")
+
+    return "<br>".join(parts)
+
+
 def check_all_funds() -> dict[str, list]:
     """检查所有自选基金持仓变动
 
@@ -196,29 +271,24 @@ def check_all_funds() -> dict[str, list]:
 
 
 def main():
-    """主入口"""
-    logger.info("========== 基金持仓变动检查 ==========")
-    all_changes = check_all_funds()
+    """主入口：刷新净值 + 检查持仓变动 + 发送每日简报"""
+    logger.info("========== 基金每日收盘简报 ==========")
 
-    if not all_changes:
-        logger.info("未检测到持仓变动，不发送通知")
-        return
+    # 1. 刷新净值
+    nav_results = refresh_all_nav()
 
-    # 组装邮件
-    body_parts = []
-    for code, info in all_changes.items():
-        body_part = build_email_body(
-            info["fund_name"], code,
-            info["report_date"], info["changes"],
-        )
-        body_parts.append(body_part)
+    # 2. 检查持仓变动
+    holdings_changes = check_all_funds()
 
-    # 基金数
-    n = len(all_changes)
-    subject = f"基金持仓变动提醒 - {n}只基金 - {datetime.now().strftime('%m月%d日')}"
-    full_body = "<br><hr><br>".join(body_parts)
-
-    send_email(subject, full_body)
+    # 3. 组装并发送简报
+    brief = build_daily_brief(nav_results, holdings_changes)
+    has_changes = bool(holdings_changes)
+    subject = (
+        f"基金收盘简报 - {datetime.now().strftime('%m月%d日')}"
+        + (" ⚠️持仓变动" if has_changes else "")
+    )
+    send_email(subject, brief)
+    logger.info("简报发送完成")
 
 
 if __name__ == "__main__":

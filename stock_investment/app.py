@@ -2,7 +2,7 @@
 
 import streamlit as st
 import database as db
-from views import fund_search, watchlist, fund_detail, holding
+from views import fund_search, watchlist, fund_detail, holding, holdings_analysis
 
 
 @st.cache_resource
@@ -38,13 +38,13 @@ def main():
     has_holding = "holding_code" in st.session_state
 
     if has_detail or has_holding:
-        pages = ["自选看板", "搜索添加", "走势详情", "持仓管理"]
+        pages = ["自选看板", "搜索添加", "走势详情", "持仓管理", "持仓分析"]
         if has_detail:
             default_page = "走势详情"
         else:
             default_page = "持仓管理"
     else:
-        pages = ["自选看板", "搜索添加"]
+        pages = ["自选看板", "搜索添加", "持仓分析"]
         default_page = "自选看板"
 
     # 修正无效状态：当前页不在可用列表中时回退
@@ -72,6 +72,8 @@ def main():
         fund_detail.render()
     elif page == "持仓管理":
         holding.render()
+    elif page == "持仓分析":
+        holdings_analysis.render()
     else:
         watchlist.render()
 

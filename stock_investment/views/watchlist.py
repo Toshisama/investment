@@ -97,6 +97,49 @@ def render():
             f"{len(need_refresh)} 只基金暂无实时净值数据，请点击「刷新净值」按钮获取"
         )
 
+    # 整体表现汇总
+    if data:
+        up_count = sum(1 for d in data if d.get("change_pct") is not None and d["change_pct"] > 0)
+        down_count = sum(1 for d in data if d.get("change_pct") is not None and d["change_pct"] < 0)
+        flat_count = sum(1 for d in data if d.get("change_pct") is not None and d["change_pct"] == 0)
+        no_data_count = sum(1 for d in data if d.get("change_pct") is None)
+        avg_change = (
+            sum(d["change_pct"] for d in data if d.get("change_pct") is not None)
+            / sum(1 for d in data if d.get("change_pct") is not None)
+            if any(d.get("change_pct") is not None for d in data) else 0
+        )
+        best = max(
+            (d for d in data if d.get("change_pct") is not None),
+            key=lambda d: d["change_pct"], default=None,
+        )
+        worst = min(
+            (d for d in data if d.get("change_pct") is not None),
+            key=lambda d: d["change_pct"], default=None,
+        )
+        total_profit = sum(d["profit"] for d in data if d.get("profit") is not None)
+
+        st.write("---")
+        st.subheader("📊 整体表现汇总")
+        cols = st.columns(5)
+        with cols[0]:
+            st.metric("自选总数", f"{len(data)} 只")
+        with cols[1]:
+            st.metric("上涨", f"{up_count} 只", delta=f"{flat_count} 持平" if flat_count else None)
+        with cols[2]:
+            st.metric("下跌", f"{down_count} 只", delta=f"{no_data_count} 无数据" if no_data_count else None)
+        with cols[3]:
+            st.metric("平均涨跌", f"{avg_change:+.2f}%")
+        with cols[4]:
+            st.metric("持仓总盈亏", f"{total_profit:+.2f} 元")
+        if best or worst:
+            cols2 = st.columns(2)
+            with cols2[0]:
+                if best:
+                    st.caption(f"📈 最佳：**{best['name']}** +{best['change_pct']:.2f}%")
+            with cols2[1]:
+                if worst:
+                    st.caption(f"📉 最差：**{worst['name']}** {worst['change_pct']:.2f}%")
+
     # 看板
     for item in data:
         with st.container(border=True):

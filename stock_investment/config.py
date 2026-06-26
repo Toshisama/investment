@@ -12,6 +12,12 @@ API = {
     # 基金持仓（前10大重仓股）
     "fund_holdings": "http://fundf10.eastmoney.com/FundArchivesDatas.aspx",
     # 基金基本信息（通过历史净值接口返回）
+    # 股票行业分类（东方财富 push2 API）
+    "stock_industry": "https://push2.eastmoney.com/api/qt/stock/get",
+    # 股票搜索（东方财富，用于非A股获取精确 market code）
+    "stock_search": "https://searchadapter.eastmoney.com/api/suggest/get",
+    # A股公司概况（F10，含行业分类 sshy，比 push2 限流宽松）
+    "stock_f10": "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/CompanySurveyAjax",
 }
 
 # 请求头（东方财富需要 Referer）

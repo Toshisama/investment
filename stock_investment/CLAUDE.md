@@ -9,14 +9,15 @@ stock_investment/
 ├── app.py                # 入口：页面标题 + 侧边栏导航 + 路由分发
 ├── config.py             # 常量定义（API 端点、数据库名、图表周期、SMTP 配置）
 ├── database.py           # 数据库初始化 + 全部 CRUD 操作
-├── fetcher.py            # 数据抓取（天天基金实时估值 + 东方财富历史净值/持仓）
+├── fetcher.py            # 数据抓取（天天基金实时估值 + 东方财富历史净值/持仓/行业分类）
 ├── check_holdings.py     # CLI 脚本：检测基金持仓变动并邮件通知（配合 cron 使用）
 ├── views/
 │   ├── __init__.py
-│   ├── fund_search.py    # "搜索添加"页面：输入代码查基金 → 加入自选
-│   ├── watchlist.py      # "自选看板"页面：列表展示净值/涨跌/盈亏/持仓股票
-│   ├── fund_detail.py    # "走势详情"页面：净值折线图 + 涨跌柱状图
-│   └── holding.py        # "持仓管理"页面：持仓录入/编辑/删除
+│   ├── fund_search.py         # "搜索添加"页面：输入代码查基金 → 加入自选
+│   ├── watchlist.py           # "自选看板"页面：列表展示净值/涨跌/盈亏/持仓股票
+│   ├── fund_detail.py         # "走势详情"页面：净值折线图 + 涨跌柱状图
+│   ├── holding.py             # "持仓管理"页面：持仓录入/编辑/删除
+│   └── holdings_analysis.py   # "持仓分析"页面：行业分布/重叠/集中度分析
 ├── CLAUDE.md
 └── requirements.txt
 ```
@@ -31,7 +32,7 @@ stock_investment/
 
 ## 数据库
 
-SQLite 单文件 `fund_tracker.db`，4 张表：
+SQLite 单文件 `fund_tracker.db`，5 张表：
 
 ### watchlist（自选基金）
 
@@ -82,6 +83,20 @@ SQLite 单文件 `fund_tracker.db`，4 张表：
 | market_value | REAL    | 持仓市值（万元）                  |
 | UNIQUE       |         | (code, report_date, stock_code) 联合唯一 |
 
+### stock_industry（股票行业分类缓存）
+
+| 字段       | 类型    | 说明                              |
+| ---------- | ------- | --------------------------------- |
+| stock_code | TEXT    | 股票代码，主键                    |
+| stock_name | TEXT    | 股票名称，非空                    |
+| industry   | TEXT    | 行业分类（东方财富 F10 sshy / push2 f127） |
+| sector     | TEXT    | 板块/地区（F10 zqlb / push2 f128） |
+| updated_at | TEXT    | 更新时间，自动生成                |
+
+- 行业数据首次访问"持仓分析"页面时自动批量拉取并缓存
+- 失败结果也缓存为"未知"，避免重复请求
+- 可通过页面"重试获取"按钮手动刷新"未知"股票
+
 ## 启动方式
 
 ```bash
@@ -99,10 +114,28 @@ streamlit run app.py
 | fundgz.1234567.com.cn | 天天基金   | 实时估值、名称   |
 | api.fund.eastmoney.com | 东方财富   | 历史净值         |
 | fundf10.eastmoney.com | 东方财富   | 基金持仓（前10大重仓股，季度报告） |
+| emweb.securities.eastmoney.com | 东方财富   | A股公司概况（F10，含行业分类 sshy） |
+| push2.eastmoney.com | 东方财富   | 股票行业分类（f127，港股/美股兜底） |
+| searchadapter.eastmoney.com | 东方财富   | 股票搜索（非A股获取精确 market code） |
 
 请求头必须带 `Referer: https://fund.eastmoney.com/`，否则会被拒。
 
 `fetch_fund_holdings()` 返回的是 JSONP 格式（`var apidata={...}`），需先提取 `content` 字段中的 HTML 再用正则解析表格。
+
+## 股票行业分类
+
+`fetcher.fetch_stock_industry(code)` 采用双层策略：
+
+| 股票类型 | 主数据源 | 降级方案 |
+| -------- | -------- | -------- |
+| A 股（6位数字） | F10 API (`sshy`) | push2 API (`f127`) |
+| 港股（5位数字） | 搜索 API 定位 + push2 | 标记"未知" |
+| 美股（字母代码） | 搜索 API 定位 + push2 | 标记"未知" |
+
+- A 股代码格式：上海 `SH600519`，深圳 `SZ002371`
+- F10 API 限流比 push2 宽松，A 股 48 只连续请求零失败
+- push2 API 约 20 次连续请求后触发限流（`RemoteDisconnected` / `502`）
+- 行业数据持久化缓存到 `stock_industry` 表，后续访问秒开
 
 ## 代码规范
 
@@ -120,10 +153,13 @@ streamlit run app.py
 | -------------- | ---------------------- | ---------------- |
 | `search_result` | 缓存搜索结果           | fund_search.py   |
 | `detail_code`  | 当前查看走势图的基金代码 | watchlist.py     |
-| `holding_code` | 当前编辑持仓的基金代码   | watchlist.py     |
+| `holding_code`  | 当前编辑持仓的基金代码   | watchlist.py     |
+| `pending_page`  | 跨页面导航目标           | 各视图触发       |
 
 - `detail_code` 和 `holding_code` 互斥，不同时存在
 - `search_result` 在加入自选或新搜索后清除
+- `pending_page` 用于在视图间跳转（如持仓分析页→自选看板），`app.py` 消费后自动清除
+- "持仓分析"页面始终在导航栏可见，不依赖 session state 条件
 
 ## 基金持仓股票
 
@@ -133,6 +169,21 @@ streamlit run app.py
 - 占净值比例 ≥5% 的股票用红色高亮（`#ef4444`），其余灰色（`#6b7280`）
 - 首次加载时如无数据，展示「暂无数据」提示
 - 数据由 `check_holdings.py` 或手动调用 `fetcher.fetch_fund_holdings()` 写入
+
+## 持仓分析页面
+
+`views/holdings_analysis.py` 提供跨基金持仓综合分析，含 4 个模块：
+
+1. **行业分布** — 饼图 + 明细表格，按东方财富行业分类汇总所有自选基金的持仓权重
+2. **重仓股重叠** — 展示被多只基金共同持有的股票，可展开查看具体基金列表
+3. **基金行业配置** — 下拉选择单只基金，饼图展示其行业分配
+4. **集中度分析** — 横向柱状图 + 表格，展示每只基金前 3/5/10 大重仓占比
+
+**数据加载机制**：
+- 首次访问时自动调用 `fetcher.fetch_stock_industry()` 批量获取行业数据
+- 连续 5 次 API 失败后提前终止，剩余股票标记"未知"跳过后台重试
+- 有"未知"股票时显示「🔄 重试获取」按钮，手动触发（间隔 0.6s）
+- 所有结果（成功和失败）均缓存到 `stock_industry` 表
 
 ## 持仓变动检测（check_holdings.py）
 
