@@ -51,36 +51,47 @@ def fetch_fund_realtime(code: str) -> dict | None:
         return None
 
 
-def fetch_fund_nav_history(code: str, page_size: int = 30) -> list[dict]:
+def fetch_fund_nav_history(code: str, target_records: int = 60) -> list[dict]:
     """
-    获取基金历史净值（来自东方财富）
+    获取基金历史净值（来自东方财富），默认60条可覆盖约1季度
+    API每页约20条，自动翻页直到获取足够记录或无更多数据
     返回: [{date, nav, acc_nav, daily_return}, ...]
     """
     url = API["nav_history"]
-    params = {
-        "fundCode": code,
-        "pageIndex": 1,
-        "pageSize": page_size,
-        "startDate": "",
-        "endDate": "",
-    }
-    result = _fetch_json(url, params)
-    if not result or result.get("ErrCode") != 0:
-        return []
+    all_records = []
+    max_pages = 20  # 最多20页，约400条记录
 
-    records = result.get("Data", {}).get("LSJZList", [])
-    nav_list = []
-    for item in records:
-        try:
-            nav_list.append({
-                "date": item.get("FSRQ", ""),
-                "nav": float(item.get("DWJZ", 0)),
-                "acc_nav": float(item.get("LJJZ", 0)),
-                "daily_return": float(item.get("JZZZL", 0)),
-            })
-        except (ValueError, TypeError):
-            continue
-    return nav_list
+    for page_index in range(1, max_pages + 1):
+        params = {
+            "fundCode": code,
+            "pageIndex": page_index,
+            "pageSize": 30,
+            "startDate": "",
+            "endDate": "",
+        }
+        result = _fetch_json(url, params)
+        if not result or result.get("ErrCode") != 0:
+            break
+
+        records = (result.get("Data") or {}).get("LSJZList", [])
+        if not records:
+            break
+
+        for item in records:
+            try:
+                all_records.append({
+                    "date": item.get("FSRQ", ""),
+                    "nav": float(item.get("DWJZ", 0)),
+                    "acc_nav": float(item.get("LJJZ", 0)),
+                    "daily_return": float(item.get("JZZZL", 0)),
+                })
+            except (ValueError, TypeError):
+                continue
+
+        if len(all_records) >= target_records:
+            break
+
+    return all_records
 
 
 def fetch_fund_info(code: str) -> dict | None:
@@ -97,7 +108,7 @@ def fetch_fund_info(code: str) -> dict | None:
             "fund_type": "",  # 实时接口不返回类型
         }
     # 降级：通过历史净值接口验证基金是否存在
-    nav_list = fetch_fund_nav_history(code, page_size=1)
+    nav_list = fetch_fund_nav_history(code, target_records=1)
     if nav_list:
         return {
             "code": code,

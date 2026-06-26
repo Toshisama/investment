@@ -3,6 +3,7 @@
 import logging
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from config import DB_NAME
 
 logger = logging.getLogger(__name__)
@@ -133,14 +134,14 @@ def save_nav_batch(code: str, nav_list: list[dict]):
 
 def get_nav_history(code: str, days: int = 30) -> list[dict]:
     """获取基金历史净值（按日期降序，最新在前）"""
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     with get_conn() as conn:
         rows = conn.execute(
             """SELECT date, nav, acc_nav, daily_return
                FROM nav_history
-               WHERE code = ?
-               ORDER BY date DESC
-               LIMIT ?""",
-            (code, days),
+               WHERE code = ? AND date >= ?
+               ORDER BY date DESC""",
+            (code, cutoff),
         ).fetchall()
     return [dict(r) for r in rows]
 

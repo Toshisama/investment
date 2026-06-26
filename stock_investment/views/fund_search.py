@@ -11,7 +11,7 @@ def _on_add():
     if not info or db.is_in_watchlist(info["code"]):
         return
     db.add_to_watchlist(info["code"], info["name"], info.get("fund_type", ""))
-    nav_list = fetcher.fetch_fund_nav_history(info["code"], page_size=60)
+    nav_list = fetcher.fetch_fund_nav_history(info["code"])
     if nav_list:
         db.save_nav_batch(info["code"], nav_list)
     st.session_state["search_result"] = None

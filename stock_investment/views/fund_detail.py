@@ -3,7 +3,9 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
+from datetime import datetime, timedelta
 import database as db
+import fetcher
 from config import CHART_PERIODS
 
 
@@ -31,8 +33,23 @@ def render():
     )
     days = CHART_PERIODS[period]
 
-    # 获取数据
+    # 获取数据，按需补充
     nav_data = db.get_nav_history(code, days=days)
+
+    # 检查最早净值日期是否覆盖所选周期，不足则从API补充
+    if nav_data:
+        oldest_date = min(r["date"] for r in nav_data)
+        cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        if oldest_date > cutoff:
+            nav_list = fetcher.fetch_fund_nav_history(code, target_records=300)
+            if nav_list:
+                db.save_nav_batch(code, nav_list)
+                nav_data = db.get_nav_history(code, days=days)
+    else:
+        nav_list = fetcher.fetch_fund_nav_history(code)
+        if nav_list:
+            db.save_nav_batch(code, nav_list)
+            nav_data = db.get_nav_history(code, days=days)
 
     if not nav_data:
         st.warning("暂无净值数据，请先刷新")

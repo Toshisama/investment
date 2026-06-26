@@ -76,9 +76,7 @@ def render():
         with st.spinner("正在刷新所有基金净值..."):
             fresh_count = 0
             for item in watchlist:
-                nav_list = fetcher.fetch_fund_nav_history(
-                    item["code"], page_size=60
-                )
+                nav_list = fetcher.fetch_fund_nav_history(item["code"])
                 if nav_list:
                     db.save_nav_batch(item["code"], nav_list)
                     fresh_count += 1
