@@ -9,6 +9,8 @@ API = {
     "real_time": "https://fundgz.1234567.com.cn/js/{code}.js",
     # 历史净值
     "nav_history": "https://api.fund.eastmoney.com/f10/lsjz",
+    # 基金持仓（前10大重仓股）
+    "fund_holdings": "http://fundf10.eastmoney.com/FundArchivesDatas.aspx",
     # 基金基本信息（通过历史净值接口返回）
 }
 
@@ -28,3 +30,12 @@ CHART_PERIODS = {
     "近6月": 180,
     "近1年": 365,
 }
+
+# 邮件推送配置（通过环境变量或直接填写）
+# QQ邮箱: 设置 → 账户 → 开启SMTP → 获取授权码
+# 163邮箱: 设置 → POP3/SMTP/IMAP → 开启SMTP → 获取授权码
+SMTP_HOST = "smtp.163.com"       # smtp.qq.com / smtp.163.com
+SMTP_PORT = 465       # 587 (STARTTLS) 或 465 (SSL)
+SMTP_USER = "toshi_j@163.com"        # 发件邮箱地址
+SMTP_PASS = "JFb4E3AUzXGk7zKd"        # SMTP 授权码（非邮箱密码）
+NOTIFY_EMAIL = "toshi_j@163.com"     # 接收通知的邮箱

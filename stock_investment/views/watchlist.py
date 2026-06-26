@@ -12,7 +12,7 @@ def _cached_fund_realtime(code: str) -> dict | None:
 
 
 def _load_watchlist_data() -> tuple[list[dict], list[str]]:
-    """加载自选列表并补充实时净值和持仓盈亏
+    """加载自选列表并补充实时净值、持仓盈亏和基金持仓股票
     返回: (enriched_list, need_refresh_codes)
     """
     watchlist = db.get_watchlist()
@@ -52,6 +52,10 @@ def _load_watchlist_data() -> tuple[list[dict], list[str]]:
             else:
                 item["profit"] = None
                 item["profit_pct"] = None
+
+        # 加载基金持仓股票
+        item["fund_holdings"] = db.get_latest_holdings(code)
+
         enriched.append(item)
 
     return enriched, need_refresh
@@ -142,6 +146,26 @@ def render():
                         f"**{item['profit_pct']:+.2f}%**</span>",
                         unsafe_allow_html=True,
                     )
+
+            # 基金持仓股票
+            fund_holdings = item.get("fund_holdings")
+            if fund_holdings:
+                report_date = fund_holdings[0].get("report_date", "")
+                # 季度标签
+                yr, mo = report_date[:4], report_date[5:7]
+                q = {"03": "Q1", "06": "Q2", "09": "Q3", "12": "Q4"}.get(mo, "")
+                with st.expander(f"📋 持仓股票 ({yr}{q})"):
+                    for h in fund_holdings:
+                        ratio_color = "#ef4444" if h["ratio"] >= 5 else "#6b7280"
+                        st.markdown(
+                            f"`{h['stock_code']}` **{h['stock_name']}** "
+                            f"<span style='color:{ratio_color};float:right'>"
+                            f"**{h['ratio']:.2f}%**</span>",
+                            unsafe_allow_html=True,
+                        )
+            else:
+                with st.expander("📋 持仓股票"):
+                    st.caption("暂无数据，请在「刷新净值」后等待数据入库")
 
             # 操作按钮
             btn_col1, btn_col2 = st.columns(2)

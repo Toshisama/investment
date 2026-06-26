@@ -94,6 +94,82 @@ def fetch_fund_nav_history(code: str, target_records: int = 60) -> list[dict]:
     return all_records
 
 
+def fetch_fund_holdings(code: str) -> dict | None:
+    """
+    获取基金最新持仓（前10大重仓股），从当前季度倒序尝试直到找到有数据的报告
+    返回: {'report_date': '2026-03-31', 'holdings': [{stock_code, stock_name, ratio, shares, market_value}]}
+    """
+    from datetime import datetime
+
+    url = API["fund_holdings"]
+    now = datetime.now()
+    # 季度末月份及对应最后一天
+    quarter_months = [(12, 31), (9, 30), (6, 30), (3, 31)]
+
+    for year in (now.year, now.year - 1):
+        for month, day in quarter_months:
+            if year == now.year and month > now.month:
+                continue
+
+            params = {
+                "type": "jjcc",
+                "code": code,
+                "topline": "10",
+                "year": str(year),
+                "month": str(month),
+            }
+            try:
+                resp = requests.get(url, params=params, headers=HEADERS, timeout=10)
+                resp.raise_for_status()
+            except Exception as e:
+                logger.warning("获取持仓失败 code=%s year=%s month=%s: %s", code, year, month, e)
+                continue
+
+            # 响应格式: var apidata={ content:"<html>...", arryear:[...], curyear:2026 };
+            # 先提取 content 中的 HTML
+            match = re.search(r'content:"(.*?)",arryear:', resp.text, re.DOTALL)
+            if not match:
+                continue
+
+            html = match.group(1).replace('\\"', '"')  # 反转义双引号
+
+            # 解析表格中的持仓行：找 tbody 中的 tr
+            tbody_match = re.search(r"<tbody>(.*?)</tbody>", html, re.DOTALL)
+            if not tbody_match:
+                continue
+
+            rows = re.findall(r"<tr>(.*?)</tr>", tbody_match.group(1), re.DOTALL)
+            holdings = []
+
+            for row in rows:
+                cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
+                if len(cells) < 9:
+                    continue
+                # 清理内容：去掉 HTML 标签和空白
+                clean = [re.sub(r"<[^>]+>", "", c).strip() for c in cells]
+                # clean[0]=序号, [1]=股票代码, [2]=股票名称, [6]=占净值比例, [7]=持股数, [8]=持仓市值
+                if not clean[0].isdigit():
+                    continue
+                try:
+                    holdings.append({
+                        "stock_code": clean[1],
+                        "stock_name": clean[2],
+                        "ratio": float(clean[6].replace("%", "").strip()) if clean[6] else 0,
+                        "shares": float(clean[7].replace(",", "").strip()) if clean[7] else 0,
+                        "market_value": float(clean[8].replace(",", "").strip()) if clean[8] else 0,
+                    })
+                except (ValueError, IndexError):
+                    continue
+
+            if holdings:
+                return {
+                    "report_date": f"{year}-{month:02d}-{day:02d}",
+                    "holdings": holdings,
+                }
+
+    return None
+
+
 def fetch_fund_info(code: str) -> dict | None:
     """
     获取基金基本信息：先尝试实时接口，失败则从历史净值接口推断

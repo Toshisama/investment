@@ -61,6 +61,21 @@ def init_db():
             )
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS fund_holdings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL,
+                report_date TEXT NOT NULL,
+                stock_code TEXT NOT NULL,
+                stock_name TEXT NOT NULL,
+                ratio REAL DEFAULT 0,
+                shares REAL DEFAULT 0,
+                market_value REAL DEFAULT 0,
+                UNIQUE(code, report_date, stock_code),
+                FOREIGN KEY (code) REFERENCES watchlist(code)
+            )
+        """)
+
         conn.commit()
 
 
@@ -206,3 +221,57 @@ def get_all_holdings() -> list[dict]:
             JOIN watchlist w ON h.code = w.code
         """).fetchall()
     return [dict(r) for r in rows]
+
+
+# ========== 基金持仓股票操作 ==========
+
+def save_fund_holdings(code: str, report_date: str, holdings_list: list[dict]):
+    """批量保存基金持仓股票（同一报告期先删后插）"""
+    with get_conn() as conn:
+        # 先删除该基金该报告期的旧数据
+        conn.execute(
+            "DELETE FROM fund_holdings WHERE code = ? AND report_date = ?",
+            (code, report_date),
+        )
+        # 批量插入
+        conn.executemany(
+            """INSERT INTO fund_holdings (code, report_date, stock_code, stock_name, ratio, shares, market_value)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    code,
+                    report_date,
+                    h["stock_code"],
+                    h["stock_name"],
+                    h["ratio"],
+                    h["shares"],
+                    h["market_value"],
+                )
+                for h in holdings_list
+            ],
+        )
+        conn.commit()
+
+
+def get_latest_holdings(code: str) -> list[dict]:
+    """获取某基金最新一期持仓股票"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT stock_code, stock_name, ratio, shares, market_value, report_date
+               FROM fund_holdings
+               WHERE code = ?
+               ORDER BY report_date DESC, ratio DESC
+               LIMIT 10""",
+            (code,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_holdings_report_date(code: str) -> str | None:
+    """获取某基金已存储的最新报告期"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(report_date) as max_date FROM fund_holdings WHERE code = ?",
+            (code,),
+        ).fetchone()
+    return row["max_date"] if row else None

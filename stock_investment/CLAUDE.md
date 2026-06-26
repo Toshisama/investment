@@ -1,19 +1,20 @@
 # 基金数据追踪工具 (Fund Tracker)
 
-Python Web 基金数据追踪工具，基于 Streamlit + SQLite3 + Plotly，支持自选基金管理、净值走势图、持仓收益计算。
+Python Web 基金数据追踪工具，基于 Streamlit + SQLite3 + Plotly，支持自选基金管理、净值走势图、持仓收益计算、基金持仓股票展示、持仓变动邮件通知。
 
 ## 项目结构
 
 ```
 stock_investment/
 ├── app.py                # 入口：页面标题 + 侧边栏导航 + 路由分发
-├── config.py             # 常量定义（API 端点、数据库名、图表周期等）
+├── config.py             # 常量定义（API 端点、数据库名、图表周期、SMTP 配置）
 ├── database.py           # 数据库初始化 + 全部 CRUD 操作
-├── fetcher.py            # 数据抓取（天天基金实时估值 + 东方财富历史净值）
+├── fetcher.py            # 数据抓取（天天基金实时估值 + 东方财富历史净值/持仓）
+├── check_holdings.py     # CLI 脚本：检测基金持仓变动并邮件通知（配合 cron 使用）
 ├── views/
 │   ├── __init__.py
 │   ├── fund_search.py    # "搜索添加"页面：输入代码查基金 → 加入自选
-│   ├── watchlist.py      # "自选看板"页面：列表展示净值/涨跌/盈亏
+│   ├── watchlist.py      # "自选看板"页面：列表展示净值/涨跌/盈亏/持仓股票
 │   ├── fund_detail.py    # "走势详情"页面：净值折线图 + 涨跌柱状图
 │   └── holding.py        # "持仓管理"页面：持仓录入/编辑/删除
 ├── CLAUDE.md
@@ -30,7 +31,7 @@ stock_investment/
 
 ## 数据库
 
-SQLite 单文件 `fund_tracker.db`，3 张表：
+SQLite 单文件 `fund_tracker.db`，4 张表：
 
 ### watchlist（自选基金）
 
@@ -67,6 +68,20 @@ SQLite 单文件 `fund_tracker.db`，3 张表：
 | note       | TEXT    | 备注                 |
 | created_at | TEXT    | 创建时间，自动生成   |
 
+### fund_holdings（基金持仓股票，季度报告）
+
+| 字段         | 类型    | 说明                              |
+| ------------ | ------- | --------------------------------- |
+| id           | INTEGER | 主键，自增                        |
+| code         | TEXT    | 基金代码，外键                    |
+| report_date  | TEXT    | 报告期，YYYY-MM-DD（季度末）      |
+| stock_code   | TEXT    | 股票代码                          |
+| stock_name   | TEXT    | 股票名称                          |
+| ratio        | REAL    | 占净值比例（%）                   |
+| shares       | REAL    | 持股数（万股）                    |
+| market_value | REAL    | 持仓市值（万元）                  |
+| UNIQUE       |         | (code, report_date, stock_code) 联合唯一 |
+
 ## 启动方式
 
 ```bash
@@ -83,8 +98,11 @@ streamlit run app.py
 | ------------------ | ---------- | ---------------- |
 | fundgz.1234567.com.cn | 天天基金   | 实时估值、名称   |
 | api.fund.eastmoney.com | 东方财富   | 历史净值         |
+| fundf10.eastmoney.com | 东方财富   | 基金持仓（前10大重仓股，季度报告） |
 
 请求头必须带 `Referer: https://fund.eastmoney.com/`，否则会被拒。
+
+`fetch_fund_holdings()` 返回的是 JSONP 格式（`var apidata={...}`），需先提取 `content` 字段中的 HTML 再用正则解析表格。
 
 ## 代码规范
 
@@ -106,6 +124,64 @@ streamlit run app.py
 
 - `detail_code` 和 `holding_code` 互斥，不同时存在
 - `search_result` 在加入自选或新搜索后清除
+
+## 基金持仓股票
+
+自选看板中每只基金通过 `st.expander("📋 持仓股票 (2026Q2)")` 折叠展示最新季度持仓：
+
+- 数据由 `db.get_latest_holdings(code)` 获取（按 report_date DESC 取最新一期前 10 条）
+- 占净值比例 ≥5% 的股票用红色高亮（`#ef4444`），其余灰色（`#6b7280`）
+- 首次加载时如无数据，展示「暂无数据」提示
+- 数据由 `check_holdings.py` 或手动调用 `fetcher.fetch_fund_holdings()` 写入
+
+## 持仓变动检测（check_holdings.py）
+
+独立 CLI 脚本，不依赖 Streamlit，配合 cron / 任务计划程序每天运行一次。
+
+**流程**：
+1. 遍历所有自选基金
+2. 调用 `fetcher.fetch_fund_holdings(code)` 获取最新持仓
+3. 对比 DB 中已存储的报告期：同报告期 → 跳过；新报告期 → 比较持仓差异
+4. 差异类型：新增股票、移除股票、占净值比例变化 >2%
+5. 有变动时发邮件通知，无变动时仅记录日志
+6. 始终保存最新数据到 DB
+
+**定时任务示例**：
+```bash
+# Linux/Mac crontab（早9点）
+0 9 * * * cd /d/AICoding/stock_investment && python check_holdings.py
+
+# Windows 任务计划程序
+# 程序: python, 参数: check_holdings.py, 起始于: d:\AICoding\stock_investment
+```
+
+## 邮件通知配置
+
+在 [config.py](config.py) 中配置 SMTP 信息（通过环境变量或直接填写）：
+
+```python
+SMTP_HOST = "smtp.163.com"      # 或 smtp.qq.com
+SMTP_PORT = 465                  # 465=SSL, 587=STARTTLS
+SMTP_USER = "xxx@163.com"        # 发件邮箱
+SMTP_PASS = "授权码"              # 非邮箱密码，在邮箱设置中开启 SMTP 后获取
+NOTIFY_EMAIL = "xxx@163.com"    # 接收通知的邮箱
+```
+
+- 使用 Python 内置 `smtplib.SMTP_SSL`，零额外依赖
+- 163 邮箱开启 SMTP：设置 → POP3/SMTP/IMAP → 开启 SMTP 服务 → 获取授权码
+- QQ 邮箱开启 SMTP：设置 → 账户 → POP3/SMTP 服务 → 开启 → 获取授权码
+
+## 测试注意事项
+
+- **测试完必须关闭 Streamlit**，避免端口残留导致后续测试用上旧代码：
+  ```bash
+  cmd //c "taskkill /F /IM streamlit.exe"
+  ```
+- 修改代码后如有 `__pycache__` 残留，可能导致 Streamlit 加载旧字节码。清理方法：
+  ```bash
+  find . -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null
+  ```
+- 验证 Streamlit 是否真正重启：换一个新端口（`--server.port 8502`）测试
 
 <!-- superpowers-zh:begin (do not edit between these markers) -->
 # Superpowers-ZH 中文增强版
