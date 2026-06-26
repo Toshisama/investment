@@ -320,6 +320,51 @@ def fetch_stock_industry(stock_code: str) -> dict | None:
     return _fetch_non_ashare_industry(stock_code)
 
 
+def fetch_index_valuation() -> list[dict]:
+    """
+    获取指数估值数据（来自蛋卷基金公开 API）
+    返回关注指数列表，包含 PE/PB/分位点/估值评级
+    """
+    from config import WATCH_INDICES
+
+    try:
+        resp = requests.get(
+            API["index_valuation"],
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        items = (data.get("data") or {}).get("items", [])
+    except Exception as e:
+        logger.warning("获取指数估值失败: %s", e)
+        return []
+
+    result = []
+    for item in items:
+        code = item.get("index_code", "")
+        if code not in WATCH_INDICES:
+            continue
+        result.append({
+            "code": code,
+            "name": WATCH_INDICES[code],
+            "pe": item.get("pe", 0) or 0,
+            "pb": item.get("pb", 0) or 0,
+            "pe_percentile": (item.get("pe_percentile") or 0) * 100,
+            "pb_percentile": (item.get("pb_percentile") or 0) * 100,
+            "eva_type": item.get("eva_type", "normal"),
+            "eva_type_int": item.get("eva_type_int", 1),
+            "roe": item.get("roe", 0) or 0,
+            "yeild": item.get("yeild", 0) or 0,
+            "date": item.get("date", ""),
+        })
+
+    # 按配置顺序排序
+    order = {c: i for i, c in enumerate(WATCH_INDICES)}
+    result.sort(key=lambda x: order.get(x["code"], 99))
+    return result
+
+
 def fetch_fund_info(code: str) -> dict | None:
     """
     获取基金基本信息：先尝试实时接口，失败则从历史净值接口推断

@@ -18,12 +18,33 @@ API = {
     "stock_search": "https://searchadapter.eastmoney.com/api/suggest/get",
     # A股公司概况（F10，含行业分类 sshy，比 push2 限流宽松）
     "stock_f10": "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/CompanySurveyAjax",
+    # 指数估值（蛋卷基金公开 API）
+    "index_valuation": "https://danjuanfunds.com/djapi/index_eva/dj",
 }
 
 # 请求头（东方财富需要 Referer）
 HEADERS = {
     "Referer": "https://fund.eastmoney.com/",
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+}
+
+# 关注的指数估值（index_code → 显示名称）
+WATCH_INDICES = {
+    # A 股
+    "SH000300": "沪深300",
+    "SH000016": "上证50",
+    "SH000688": "科创50",
+    "SZ399006": "创业板指",
+    "SH000905": "中证500",
+    # 行业
+    "CSIH30269": "红利低波",
+    "SZ399975": "证券公司",
+    "CSIH30533": "中概互联50",
+    # 海外
+    "SP500": "标普500",
+    "NDX": "纳指100",
+    "HKHSI": "恒生指数",
+    "HKHSTECH": "恒生科技",
 }
 
 # 默认展示的历史净值天数

@@ -334,6 +334,27 @@ def get_stock_codes_unknown_industry() -> list[str]:
     return [r["stock_code"] for r in rows]
 
 
+def get_overseas_fund_codes(min_ratio: float = 0.5) -> set[str]:
+    """
+    获取跨境基金代码（海外股票占比 >= min_ratio）
+    海外股票判定：非6位纯数字（含字母美股、5位港股）
+    """
+    with get_conn() as conn:
+        rows = conn.execute("""
+            SELECT code,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN length(stock_code) != 6 OR stock_code GLOB '*[A-Za-z]*'
+                       THEN 1 ELSE 0 END) AS overseas
+            FROM fund_holdings
+            WHERE (code, report_date) IN (
+                SELECT code, MAX(report_date) FROM fund_holdings GROUP BY code
+            )
+            GROUP BY code
+            HAVING CAST(overseas AS REAL) / total >= ?
+        """, (min_ratio,)).fetchall()
+    return {r["code"] for r in rows}
+
+
 def get_all_stock_industries() -> list[dict]:
     """获取全部股票行业分类"""
     with get_conn() as conn:

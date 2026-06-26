@@ -1,6 +1,6 @@
 # 基金数据追踪工具 (Fund Tracker)
 
-Python Web 基金数据追踪工具，基于 Streamlit + SQLite3 + Plotly，支持自选基金管理、净值走势图、持仓收益计算、基金持仓股票展示、持仓变动邮件通知。
+Python Web 基金数据追踪工具，基于 Streamlit + SQLite3 + Plotly，支持自选基金管理、净值走势图、持仓收益计算、持仓分析（行业分布/重叠/集中度）、风险指标、指数估值、QDII 溢价监控、持仓变动邮件通知。
 
 ## 项目结构
 
@@ -17,7 +17,9 @@ stock_investment/
 │   ├── watchlist.py           # "自选看板"页面：列表展示净值/涨跌/盈亏/持仓股票
 │   ├── fund_detail.py         # "走势详情"页面：净值折线图 + 涨跌柱状图
 │   ├── holding.py             # "持仓管理"页面：持仓录入/编辑/删除
-│   └── holdings_analysis.py   # "持仓分析"页面：行业分布/重叠/集中度分析
+│   ├── holdings_analysis.py   # "持仓分析"页面：行业分布/重叠/集中度分析
+│   └── index_valuation.py     # "指数估值"页面：主要指数PE/PB及历史分位点
+│   └── qdii_premium.py        # "QDII溢价"页面：跨境基金实时估值偏离监控
 ├── CLAUDE.md
 └── requirements.txt
 ```
@@ -117,6 +119,7 @@ streamlit run app.py
 | emweb.securities.eastmoney.com | 东方财富   | A股公司概况（F10，含行业分类 sshy） |
 | push2.eastmoney.com | 东方财富   | 股票行业分类（f127，港股/美股兜底） |
 | searchadapter.eastmoney.com | 东方财富   | 股票搜索（非A股获取精确 market code） |
+| danjuanfunds.com | 蛋卷基金   | 指数估值（PE/PB/分位点/估值评级） |
 
 请求头必须带 `Referer: https://fund.eastmoney.com/`，否则会被拒。
 
@@ -159,7 +162,7 @@ streamlit run app.py
 - `detail_code` 和 `holding_code` 互斥，不同时存在
 - `search_result` 在加入自选或新搜索后清除
 - `pending_page` 用于在视图间跳转（如持仓分析页→自选看板），`app.py` 消费后自动清除
-- "持仓分析"页面始终在导航栏可见，不依赖 session state 条件
+- "持仓分析""指数估值""QDII溢价"页面始终在导航栏可见，不依赖 session state 条件
 
 ## 基金持仓股票
 
@@ -184,6 +187,53 @@ streamlit run app.py
 - 连续 5 次 API 失败后提前终止，剩余股票标记"未知"跳过后台重试
 - 有"未知"股票时显示「🔄 重试获取」按钮，手动触发（间隔 0.6s）
 - 所有结果（成功和失败）均缓存到 `stock_industry` 表
+
+## 风险指标
+
+`views/fund_detail.py` 走势详情页在基础统计下方展示专业风险指标：
+
+| 指标 | 计算方式 | 数据来源 |
+|------|---------|---------|
+| 年化收益率 | `(1+总收益率)^(1/年数)-1` | `nav` |
+| 年化波动率 | `日收益率标准差 × √252` | `daily_return` |
+| 最大回撤 | `min((nav - cummax)/cummax)` | `nav` |
+| 夏普比率 | `(年化收益 - 无风险利率) / 年化波动率` | 综合 |
+
+- 指标随选择的时间段（近1月/3月/6月/1年）联动变化
+- 时间段<90天时显示"年化指标仅供参考"警告
+- 数据不足5条时不显示
+
+## 指数估值
+
+`views/index_valuation.py` 展示 12 个主要指数的 PE/PB 当前值及历史分位点：
+
+**数据来源**：蛋卷基金公开 API (`danjuanfunds.com/djapi/index_eva/dj`)，无需 Key
+
+**覆盖指数**：
+| 分类 | 指数 |
+|------|------|
+| A 股 | 沪深300、上证50、科创50、创业板指、中证500 |
+| 行业 | 红利低波、证券公司、中概互联50 |
+| 海外 | 标普500、纳指100、恒生指数、恒生科技 |
+
+- 2 列卡片网格，每卡显示 PE/PB 数值 + 分位进度条 + 估值评级
+- 估值颜色：🟢低估 / 🟡正常 / 🔴高估
+- 分位点 0%=历史最低，100%=历史最高
+
+## QDII 溢价监控
+
+`views/qdii_premium.py` 监控跨境基金的实时估值与最新净值偏离：
+
+**跨境基金识别**（`db.get_overseas_fund_codes(min_ratio=0.5)`）：
+- 名称含 "QDII" 的基金
+- 最新持仓中海外股票（非6位纯数字）占比 ≥50% 的基金
+
+**显示内容**：
+- 概览行：跨境基金数 / 平均偏离 / 最大偏离
+- 每只基金卡片：最新净值、实时估值、估值偏离率、今日涨跌、净值日期
+- 颜色标记：📈高溢价（红>2%）/ 📉折价（绿<-2%）/ ➖正常
+
+复用已有 `fetch_fund_realtime()` 的 `valuation` 字段，零新 API。
 
 ## 持仓变动检测（check_holdings.py）
 

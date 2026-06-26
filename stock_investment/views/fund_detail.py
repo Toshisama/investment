@@ -9,6 +9,35 @@ import fetcher
 from config import CHART_PERIODS
 
 
+def _calc_max_drawdown(nav_series) -> float:
+    """最大回撤（负数百分比）"""
+    cum_max = nav_series.cummax()
+    drawdown = (nav_series - cum_max) / cum_max
+    return float(drawdown.min() * 100)
+
+
+def _calc_annual_return(nav_series, dates) -> float:
+    """年化收益率（百分比）"""
+    total = nav_series.iloc[-1] / nav_series.iloc[0] - 1
+    years = (dates.iloc[-1] - dates.iloc[0]).days / 365.25
+    if years <= 0:
+        return 0.0
+    return float(((1 + total) ** (1 / years) - 1) * 100)
+
+
+def _calc_annual_volatility(daily_return_series) -> float:
+    """年化波动率（百分比），假设252个交易日"""
+    returns = daily_return_series / 100
+    return float(returns.std() * (252 ** 0.5) * 100)
+
+
+def _calc_sharpe(annual_return: float, annual_volatility: float, risk_free: float = 0.02) -> float:
+    """夏普比率"""
+    if annual_volatility == 0:
+        return 0.0
+    return (annual_return / 100 - risk_free) / (annual_volatility / 100)
+
+
 def render():
     st.subheader("📈 净值走势图")
 
@@ -146,6 +175,34 @@ def render():
         first, last = df["nav"].iloc[0], df["nav"].iloc[-1]
         change = ((last - first) / first) * 100
         st.metric(f"{period}涨跌", f"{change:+.2f}%")
+
+    # 风险指标
+    if len(df) >= 5:
+        st.write("---")
+        st.subheader("📉 风险指标")
+
+        max_dd = _calc_max_drawdown(df["nav"])
+        ann_ret = _calc_annual_return(df["nav"], df["date"])
+        ann_vol = _calc_annual_volatility(df["daily_return"])
+        sharpe = _calc_sharpe(ann_ret, ann_vol)
+
+        dd_risk = "低风险" if abs(max_dd) < 10 else ("中风险" if abs(max_dd) < 20 else "高风险")
+        sharpe_level = "优秀" if sharpe > 1 else ("良好" if sharpe > 0.5 else "一般")
+
+        cols = st.columns(4)
+        with cols[0]:
+            st.metric("年化收益率", f"{ann_ret:+.2f}%")
+        with cols[1]:
+            st.metric("年化波动率", f"{ann_vol:.2f}%")
+        with cols[2]:
+            st.metric("最大回撤", f"{max_dd:.2f}%", delta=dd_risk)
+        with cols[3]:
+            st.metric("夏普比率", f"{sharpe:.2f}", delta=sharpe_level)
+
+        if days < 90:
+            st.caption("⚠️ 基于较短期间计算，年化指标仅供参考")
+    else:
+        st.info("数据不足（需至少 5 个交易日），无法计算风险指标")
 
     # 返回
     if st.button("← 返回自选列表"):
